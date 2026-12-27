@@ -99,14 +99,10 @@ S2D::S2D(int Ztot, int Atot) : V(Ztot / 2, LDVector(Atot / 2 + 20, 0.0)), Bz(Zto
 	hx = deltaZ / kkk;
 	hy = deltaA / kkk;
 
-	// The normalized fine grid has kkk intervals per integer charge/mass step.
-	// Include both endpoints (0 and the largest tabulated nucleus coordinate).
-	NZ = kkk * (Ztot / 2) + 1;
-	NA = kkk * (Atot / 2 + 20) + 1;
-
-	N = NZ * NA;
-	Ecount = 10; 
-	Lx = GridZ[Ztot / 2 - 1], Ly = GridA[Atot / 2 + 20 - 1];
+	Ecount = 10;
+	Lx = GridZ[Ztot / 2 - 1];
+	Ly = GridA[Atot / 2 + 20 - 1];
+	UniformGrid();
 
 	m = 400;
 	basis.reserve(m);
@@ -192,10 +188,13 @@ void S2D::CheckValleyConnectivity(const std::vector<char>& mask) const {
 
 static int CellIndex(long double x, const LDVector& G, long double d) {
 	const int n = (int)G.size();
-	const int g = (int)std::floor((x - G[0]) / d + 0.5);
-	for (int i = std::max(0, g - 1); i <= std::min(n - 1, g + 1); ++i)
-		if (x >= G[i] - d / 2 && x < G[i] + d / 2) return i;
-	return -1;
+	if (x < d / 2 || x >= (n + 0.5L) * d) return -1;
+	int i = static_cast<int>(std::floor(x / d + 0.5L)) - 1;
+	// Compute a shared face once by its half-integer coordinate. Forming
+	// it separately from each neighbor's center creates gaps from rounding.
+	if (x < (i + 0.5L) * d) --i;
+	else if (x >= (i + 1.5L) * d) ++i;
+	return i >= 0 && i < n ? i : -1;
 }
 
 bool S2D::IsMononucleus(long double x, long double y) const {
@@ -320,12 +319,6 @@ SparseMatrix S2D::MatrixSetup() {
 	UniformGrid();
 	const long double coef = hbar * hbar / 2.0;
 
-	wx.assign(NZ, 0); wy.assign(NA, 0);
-	for (int i = 0; i < NZ; ++i)
-		wx[i] = (i == 0) ? Hx[0] / 2.0 : (i == NZ - 1) ? Hx[NZ - 2] / 2.0 : (Hx[i - 1] + Hx[i]) / 2.0;
-	for (int j = 0; j < NA; ++j)
-		wy[j] = (j == 0) ? Hy[0] / 2.0 : (j == NA - 1) ? Hy[NA - 2] / 2.0 : (Hy[j - 1] + Hy[j]) / 2.0;
-
 	std::vector<long double> V(NZ * NA);
 	std::vector<char>   mask(NZ * NA);
 	Bnode.assign(NZ * NA, 0.0);                  
@@ -360,23 +353,19 @@ SparseMatrix S2D::MatrixSetup() {
 			const long double w = wx[i] * wy[j];
 			const long double bk = Bnode[k] / w;
 
-			// In the narrow valley, masked faces carry zero normal flux.
+			// Active neighbors share a face. Masked faces carry zero flux
+			// in the valley or have zero Dirichlet value in the full domain.
 			const bool neumann = !valley.empty();
-			const long double Kim = (i > 0 && (!neumann || mask[k - NA])) ? coef * wy[j] / Hx[i - 1] : 0.0L;
-			const long double Kip = (i + 1 < NZ && (!neumann || mask[k + NA])) ? coef * wy[j] / Hx[i] : 0.0L;
-			const long double Kjm = (j > 0 && (!neumann || mask[k - 1])) ? r * coef * wx[i] / Hy[j - 1] : 0.0L;
-			const long double Kjp = (j + 1 < NA && (!neumann || mask[k + 1])) ? r * coef * wx[i] / Hy[j] : 0.0L;
-
-			// Full domain only: Dirichlet walls half a step from the node.
-			long double wall = 0.0L;
-			if (!neumann && kkk % 2 == 1) {
-				const int half = kkk / 2;
-				if (i > 0 && !mask[k - NA] && (i - 1) % kkk == half) wall += Kim;
-				if (i + 1 < NZ && !mask[k + NA] && i % kkk == half) wall += Kip;
-				if (j > 0 && !mask[k - 1] && (j - 1) % kkk == half) wall += Kjm;
-				if (j + 1 < NA && !mask[k + 1] && j % kkk == half) wall += Kjp;
-			}
-			const long double diagonal = V[k] + bk * (Kim + Kip + Kjm + Kjp + wall);
+			auto face = [&](int neighbor, long double area,
+			                long double spacing, long double width) {
+				if (mask[neighbor]) return coef * area / spacing;
+				return neumann ? 0.0L : coef * area / (width / 2);
+			};
+			const long double Kim = i > 0 ? face(k - NA, wy[j], Hx[i - 1], wx[i]) : 0.0L;
+			const long double Kip = i + 1 < NZ ? face(k + NA, wy[j], Hx[i], wx[i]) : 0.0L;
+			const long double Kjm = j > 0 ? r * face(k - 1, wx[i], Hy[j - 1], wy[j]) : 0.0L;
+			const long double Kjp = j + 1 < NA ? r * face(k + 1, wx[i], Hy[j], wy[j]) : 0.0L;
+			const long double diagonal = V[k] + bk * (Kim + Kip + Kjm + Kjp);
 
 			auto off = [&](int nk, long double K, long double wn) {
 				if (K == 0.0 || !mask[nk]) return;
@@ -744,13 +733,10 @@ void S2D::EigenVectors() {
 		long double sum = 0.0;
 
 		for (int i = 0; i < NZ; i++) {
-			long double wi = (i == 0 || i == NZ - 1) ? 0.5 : 1.0;
-			for (int k = 0; k < NA; k++) {
-				long double wk = (k == 0 || k == NA - 1) ? 0.5 : 1.0;
-				sum += wi * wk * vecArr[i * NA + k][j];
-			}
+			for (int k = 0; k < NA; ++k)
+				sum += wx[i] * wy[k] * vecArr[i * NA + k][j];
 		}
-		NormVec[j] = hx * hy * sum;
+		NormVec[j] = sum;
 	}
 
 	#pragma omp parallel for schedule(dynamic)
@@ -797,25 +783,43 @@ void S2D::CalculateSteps() {
 
 
 void S2D::UniformGrid() {
-	X.assign(NZ,0);
-	Y.assign(NA,0);
-
-	for (int i = 0; i < NZ; ++i)
-		X[i] = Lx * i / (NZ - 1);
-
-	for (int j = 0; j < NA; ++j)
-		Y[j] = Ly * j / (NA - 1);
-
-	// Exact mononucleus edges prevent a spurious extra row or column.
-	if (GridZ.size() > 1 && 2 * kkk < NZ) X[2 * kkk] = GridZ[1];
-	if (GridA.size() > 1 && 2 * kkk < NA) Y[2 * kkk] = GridA[1];
+	if (kkk < 1) throw std::invalid_argument("kkk must be positive");
+	// Staircase jumps are at half integers. Split the interval around 2
+	// at the mononucleus face as well, on both axes.
+	auto makeAxis = [this](int last, long double delta, LDVector& faces,
+	                       LDVector& centers, LDVector& widths) {
+		faces.assign(1, 0.0L);
+		auto append = [&](long double left, long double right, int count) {
+			for (int n = 1; n <= count; ++n)
+				faces.push_back((left + (right - left) * n / count) * delta);
+		};
+		const int half = kkk / 2 + kkk % 2;
+		append(0, 0.5L, half);
+		for (int n = 1; n < last; ++n) {
+			if (n != 2) {
+				append(n - 0.5L, n + 0.5L, kkk);
+			} else {
+				append(1.5L, 2.0L, half);
+				append(2.0L, 2.5L, half);
+			}
+		}
+		append(last - 0.5L, last, half);
+		centers.resize(faces.size() - 1);
+		widths.resize(centers.size());
+		for (std::size_t n = 0; n < centers.size(); ++n) {
+			centers[n] = (faces[n] + faces[n + 1]) / 2;
+			widths[n] = faces[n + 1] - faces[n];
+		}
+	};
+	makeAxis(Ztot / 2, deltaZ, zFaces, X, wx);
+	makeAxis(Atot / 2 + 20, deltaA, aFaces, Y, wy);
+	NZ = X.size();
+	NA = Y.size();
+	N = NZ * NA;
+	hx = deltaZ / kkk;
+	hy = deltaA / kkk;
 	CalculateSteps();
-	// Use the spacing of the grid actually constructed for normalization and
-	// overlap integrals. With the endpoint-inclusive sizes above these equal
-	// deltaZ/kkk and deltaA/kkk up to floating-point rounding.
-	if (!Hx.empty()) hx = Hx.front();
-	if (!Hy.empty()) hy = Hy.front();
-	std::cout << "Grid arranged\n";
+	std::cout << "Grid arranged: " << NZ << " x " << NA << '\n';
 }
 
 
@@ -920,7 +924,7 @@ long double S2D::GSSolver(long double V, Eigen::Matrix<long double, Eigen::Dynam
 			norm += Bnode[back[a]] * q * q;
 		}
 		const long double origin = evecs(id[0], j);
-		if (4 * Bnode[0] * origin * origin / (hx * hy * norm) > 0.01L) {
+		if (Bnode[0] * origin * origin / (wx[0] * wy[0] * norm) > 0.01L) {
 			id0 = j;
 			return evals(j);
 		}
@@ -962,10 +966,10 @@ bool S2D::StitchPostBarrierTail(
 		std::cerr << "Barrier/post-barrier solve skipped: configured interface is outside the coarse grid.\n";
 		return false;
 	}
-	const int firstFineZ = kkk * (innerCoarseZ + 1);
-	const int firstFineA = kkk * (innerCoarseA + 1);
-	const int firstPostFineZ = kkk * (fx + 1);
-	const int firstPostFineA = kkk * (fy + 1);
+	const long double firstZ = GridZ[innerCoarseZ];
+	const long double firstA = GridA[innerCoarseA];
+	const long double firstPostZ = GridZ[fx];
+	const long double firstPostA = GridA[fy];
 	const int activeSize = static_cast<int>(back.size());
 	std::vector<int> activeToPost(activeSize, -1);
 	std::vector<int> postToActive;
@@ -976,8 +980,8 @@ bool S2D::StitchPostBarrierTail(
 		const int fineIndex = back[a];
 		const int iz = fineIndex / static_cast<int>(NA);
 		const int ia = fineIndex % static_cast<int>(NA);
-		const bool inBarrierQuadrant = iz >= firstFineZ && ia >= firstFineA;
-		const bool inPostBarrierRegion = iz >= firstPostFineZ && ia >= firstPostFineA;
+		const bool inBarrierQuadrant = X[iz] >= firstZ && Y[ia] >= firstA;
+		const bool inPostBarrierRegion = X[iz] >= firstPostZ && Y[ia] >= firstPostA;
 		if (!inBarrierQuadrant && !inPostBarrierRegion) continue;
 		activeToPost[a] = static_cast<int>(postToActive.size());
 		postToActive.push_back(a);
@@ -1023,26 +1027,43 @@ bool S2D::StitchPostBarrierTail(
 	using TailVector = Eigen::Matrix<long double, Eigen::Dynamic, 1>;
 	TailVector postSolution;
 	long double relativeResidual = 0;
+	long double maxRowResidual = 0;
 	auto solveTail = [&](auto& solver) {
 		postSolution = solver.solve(rhs);
 		if (solver.info() != Eigen::Success || !postSolution.allFinite()) return false;
 		const TailVector residual = postHamiltonian * postSolution - rhs;
 		const long double scale = postHamiltonian.norm() * postSolution.norm() + rhs.norm();
 		relativeResidual = residual.norm() / std::max(scale, std::numeric_limits<long double>::min());
-		return std::isfinite(relativeResidual) && relativeResidual <= 1e-10L;
+		// A small global residual can hide noise where the wavefunction
+		// is tiny. Validate the linear solve against the scale of each row.
+		TailVector rowScale = rhs.cwiseAbs();
+		for (int col = 0; col < postHamiltonian.outerSize(); ++col) {
+			const long double magnitude = std::abs(postSolution(col));
+			for (TailMatrix::InnerIterator it(postHamiltonian, col); it; ++it)
+				rowScale(it.row()) += std::abs(it.value()) * magnitude;
+		}
+		maxRowResidual = 0;
+		for (int row = 0; row < postSize; ++row) {
+			const long double relative = std::abs(residual(row)) /
+				std::max(rowScale(row), std::numeric_limits<long double>::min());
+			if (!std::isfinite(relative)) return false;
+			maxRowResidual = std::max(maxRowResidual, relative);
+		}
+		return std::isfinite(relativeResidual) && maxRowResidual <= 1e-12L;
 	};
 	bool solved;
 	{
 		Eigen::SimplicialLDLT<TailMatrix> solver(postHamiltonian);
-		solved = solver.info() == Eigen::Success && (solver.vectorD().array() > 0).all()
-			&& solveTail(solver);
+		// A negative outer-well level makes this block indefinite.
+		// Accept LDLT only when the solution passes the residual check.
+		solved = solver.info() == Eigen::Success && solveTail(solver);
 	}
 	if (!solved) {
 		std::cerr << "Retrying barrier/post-barrier solve with SparseLU\n";
 		Eigen::SparseLU<TailMatrix> solver;
 		solver.compute(postHamiltonian);
 		if (solver.info() != Eigen::Success || !solveTail(solver)) {
-			std::cerr << "Tail solve failed; keeping the original eigenvector tail.\n";
+			std::cerr << "Tail solve failed.\n";
 			return false;
 		}
 	}
@@ -1052,7 +1073,8 @@ bool S2D::StitchPostBarrierTail(
 
 	std::cout << "\nBarrier/post-barrier region stitched from coarse indices ("
 		<< innerCoarseZ << "," << innerCoarseA << ") over " << postSize
-		<< " nodes; relative residual = " << relativeResidual << "\n";
+		<< " nodes; relative residual = " << relativeResidual
+		<< ", max row residual = " << maxRowResidual << "\n";
 	return true;
 }
 
@@ -1101,6 +1123,8 @@ void S2D::Spectra_Eig() {
 			qBefore = evecs.col(selectedId);
 
 		const bool stitchSucceeded = StitchPostBarrierTail(selectedEnergy, evecs);
+		if (!stitchSucceeded && FirstPostBarrierCell().first >= 0)
+			throw std::runtime_error("Could not reconstruct the SF wavefunction tail");
 		if (Verbose) {
 			const auto qAfter = evecs.col(selectedId);
 			const long double hamiltonianNorm = Hsp.norm();
@@ -1252,74 +1276,51 @@ void S2D::Spectra_Eig() {
 
 
 	
-	LDDVector full(Ecount, LDVector(NZ * NA, 0.0));
-	//for (int j = 0; j < Ecount; j++)
-	//	for (int a = 0; a < Na; a++)
-	//		full[j][back[a]] = evecs(a, j);
-	for (int j = 0; j < Ecount; j++)
-		for (int a = 0; a < Na; a++) {
-			const int k = back[a];
-			const int i = k / NA, jj = k % NA;
-			const long double wi = (i == 0 || i == NZ - 1) ? 0.5 : 1.0;
-			const long double wk = (jj == 0 || jj == NA - 1) ? 0.5 : 1.0;
-			const long double w = hx * hy * wi * wk;
-			//full[j][k] = evecs(a, j) / std::sqrt(w);
-			full[j][k] = evecs(a, j) * std::sqrt(Bnode[k]) / std::sqrt(w);
+	LDVector NormVec(Ecount, 0.0L);
+	for (int j = 0; j < Ecount; ++j) {
+		for (int a = 0; a < Na; ++a) {
+			const long double q = evecs(a, j);
+			NormVec[j] += Bnode[back[a]] * q * q;
 		}
-
-
-	LDVector NormVec(Ecount, 0.0);
-
-	long double step = hx * hy;
-
-
-	#pragma omp parallel for schedule(static)
-	for (int j = 0; j < Ecount; j++) {
-
-		long double sum = 0.0;
-
-		for (int i = 0; i < NZ; i++) {
-
-			long double wi = (i == 0 || i == NZ - 1) ? 0.5 : 1.0;
-
-			for (int k = 0; k < NA; k++) {
-
-				long double wk = (k == 0 || k == NA - 1) ? 0.5 : 1.0;
-
-				int index = i * NA + k;
-
-				const long double psi = full[j][index];
-				sum += wi * wk * psi * psi;
-			}
-		}
-
-		NormVec[j] = step * sum;
 	}
-
+	auto density = [&](std::size_t k, int state) {
+		const int row = id[k];
+		if (row < 0) return 0.0L;
+		const long double q = evecs(row, state);
+		return (Bnode[k] * q * q / NormVec[state]) / (wx[k / NA] * wy[k % NA]);
+	};
 	const auto path = OutputDir("res/spectra");
 
 	std::filesystem::create_directories(path);
+	std::ofstream grid(path + "/grid" + OutputSuffix() + ".txt");
+	grid << std::setprecision(std::numeric_limits<long double>::max_digits10);
+	for (long double z : X) grid << z / deltaZ << ' ';
+	grid << '\n';
+	for (long double a : Y) grid << a / deltaA << ' ';
+	grid << '\n';
 
 	if (!valley.empty()) {
 		std::cout << "Connected valley: " << back.size() << " active nodes\n";
 		std::ofstream profile(path + "/valley.txt");
 		profile << "Z Aopt Amin Amax VtableOpt psiSqOpt\n"
 			<< std::setprecision(std::numeric_limits<long double>::max_digits10);
+		auto nearest = [](const LDVector& axis, long double x) {
+			auto it = std::lower_bound(axis.begin(), axis.end(), x);
+			if (it != axis.begin() && (it == axis.end() || x - it[-1] <= *it - x)) --it;
+			return static_cast<std::size_t>(it - axis.begin());
+		};
 		for (int i = 0; i < static_cast<int>(valley.size()); ++i) {
 			const auto& row = valley[i];
 			const int j = row.optimum;
-			const std::size_t k = (i + 1) * kkk * NA + (j + 1) * kkk;
-			const long double psi = full[id0][k];
+			const std::size_t k = nearest(X, GridZ[i]) * NA + nearest(Y, GridA[j]);
 			profile << i + 1 << ' ' << j + 1 << ' ' << row.first + 1 << ' ' << row.last + 1
-				<< ' ' << V[i][j] << ' ' << psi * psi / NormVec[id0] << '\n';
+				<< ' ' << V[i][j] << ' ' << density(k, id0) << '\n';
 		}
 	}
 
 	std::ofstream enlist(std::filesystem::path(path) / ("E_LVLs" + OutputSuffix() + ".txt"));
 	for (int i{}; i < evals.size(); i++) {
-		long double psi = full[i][0];
-		long double psiSq = psi * psi / NormVec[i];
-		if (psiSq > 0.01L) {
+		if (density(0, i) > 0.01L) {
 			enlist << std::setprecision(std::numeric_limits<long double>::max_digits10);
 			enlist << evals(i) << "\n";
 		}
@@ -1344,12 +1345,7 @@ void S2D::Spectra_Eig() {
 
 			for (int k = 0; k < NA; k++) {
 
-				int index = i * NA + k;
-
-				const long double psi = full[j][index];
-				const long double psiSq = psi * psi / NormVec[j];
-
-				f << psiSq << " ";
+				f << density(i * NA + k, j) << ' ';
 			}
 
 			f << "\n";
@@ -1383,26 +1379,35 @@ S2D::BarrierCut S2D::ExitNormal() const {
 }
 
 long double S2D::CellProbability(const LDDVector& psiSq, int Z, int A, const BarrierCut* cut) const {
-	// Z and A are physical nucleus numbers. For odd kkk the samples
-	// are midpoints of equal subcells. Only the domain ends have half
-	// width. For even kkk, adjacent cells share the sample on their face.
-	const int centerZ = Z * kkk, centerA = A * kkk;
-	const int half = kkk / 2;
-	const int lastZ = static_cast<int>(NZ) - 1, lastA = static_cast<int>(NA) - 1;
-	auto weight = [this, half](int index, int center, int last) {
-		const bool shared = kkk % 2 == 0 && std::abs(index - center) == half;
-		return (index == 0 || index == last || shared) ? 0.5L : 1.0L;
-	};
-
+	// Every control volume belongs to a single coarse cell. For an SF
+	// cut, integrate the fraction of that volume beyond the exit line.
+	const auto iz0 = std::lower_bound(X.begin(), X.end(), (Z - 0.5L) * deltaZ) - X.begin();
+	const auto iz1 = std::lower_bound(X.begin(), X.end(), (Z + 0.5L) * deltaZ) - X.begin();
+	const auto ia0 = std::lower_bound(Y.begin(), Y.end(), (A - 0.5L) * deltaA) - Y.begin();
+	const auto ia1 = std::lower_bound(Y.begin(), Y.end(), (A + 0.5L) * deltaA) - Y.begin();
 	long double sum = 0.0L;
-	for (int iz = std::max(0, centerZ - half); iz <= std::min(lastZ, centerZ + half); ++iz) {
-		const long double wz = weight(iz, centerZ, lastZ);
-		for (int ia = std::max(0, centerA - half); ia <= std::min(lastA, centerA + half); ++ia) {
-			if (cut && cut->side(iz / (long double)kkk, ia / (long double)kkk) < 0) continue;
-			sum += wz * weight(ia, centerA, lastA) * psiSq[iz][ia];
+	for (auto iz = iz0; iz < iz1; ++iz) {
+		for (auto ia = ia0; ia < ia1; ++ia) {
+			long double fraction = 1.0L;
+			if (cut) {
+				const long double zl = zFaces[iz] / deltaZ, zr = zFaces[iz + 1] / deltaZ;
+				const long double al = aFaces[ia] / deltaA, ar = aFaces[ia + 1] / deltaA;
+				const long double z1 = zl - cut->side(zl, al);
+				const long double z2 = zl - cut->side(zl, ar);
+				const long double first = std::min(z1, z2), last = std::max(z1, z2);
+				if (zr <= first) continue;
+				if (zl < last) {
+					const long double l = std::max(zl, first), r = std::min(zr, last);
+					long double area = std::max(0.0L, zr - std::max(zl, last));
+					if (r > l)
+						area += (r - l) * ((l - first) + (r - first)) / (2 * (last - first));
+					fraction = area / (zr - zl);
+				}
+			}
+			sum += fraction * wx[iz] * wy[ia] * psiSq[iz][ia];
 		}
 	}
-	return sum * hx * hy;
+	return sum;
 }
 
 void S2D::CalculateWKB(long double halfLifeScale) {
@@ -1416,7 +1421,7 @@ void S2D::CalculateWKB(long double halfLifeScale) {
 	}
 	wkb.reset();
 	try {
-		wkb = WKB2D::solve(grid, NZ, NA, 0, hx, hy, 0.0L, hbar, halfLifeScale);
+		wkb = WKB2D::solve(grid, NZ, NA, 0, hx, hy, 0.0L, hbar, halfLifeScale, Hx, Hy);
 		std::cout << "WKB action / hbar = " << wkb->action
 			<< "\nP SF (2D WKB) = " << wkb->penetration
 			<< "\nT1/2 SF (2D WKB): " << wkb->halfLife << " s\n";

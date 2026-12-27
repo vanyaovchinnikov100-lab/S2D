@@ -60,8 +60,8 @@ public:
 	long double T_sf, T_a;
 
 	bool Verbose;
-	long double AZScale = 2.5L; // B_A / B_Z
-	long double inverseMassScale = 10L; // Common multiplier outside the mononucleus
+	long double AZScale = 2L; // B_A / B_Z
+	long double inverseMassScale = 1L; // Common multiplier outside the mononucleus
 
 	S2D(int Ztot, int Atot /*int Flag, long double J, std::string filename*/);
 	void UseConnectedValley();
@@ -116,6 +116,8 @@ public:
 	void logger();
 
 private:
+	// Physical faces in the same coordinates as X and Y.
+	LDVector zFaces, aFaces;
 	std::optional<WKB2D::Result> wkb;
 	void CalculateWKB(long double halfLifeScale);
 	struct ValleyRow { int optimum, first, last; }; // zero-based mass indices

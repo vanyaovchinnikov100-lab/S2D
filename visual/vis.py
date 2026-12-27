@@ -55,11 +55,20 @@ def plotWF(Ztot, Atot, id, narrow=False):
     path = resultPath("res/spectra", Ztot, Atot, f"psiSq{id}", narrow)
     print(path)
     data = np.loadtxt(path)
-    expected = (k * (Ztot // 2) + 1, k * (Atot // 2 + 20) + 1)
+    grid = resultPath("res/spectra", Ztot, Atot, "grid", narrow)
+    if grid.is_file():
+        with grid.open() as f:
+            y = np.fromstring(f.readline(), sep=" ")
+            x = np.fromstring(f.readline(), sep=" ")
+        expected = (len(y), len(x))
+    else:
+        expected = (k * (Ztot // 2) + 1, k * (Atot // 2 + 20) + 1)
+        y = np.arange(expected[0]) / k
+        x = np.arange(expected[1]) / k
     if data.shape != expected:
         raise ValueError(f"{path}: размер {data.shape}, для k={k} ожидается {expected}")
     if narrow:
-        return plotNarrow(np.arange(data.shape[1]) / k, np.arange(data.shape[0]) / k,
+        return plotNarrow(x, y,
                           data, f"Узкая долина · Z = {Ztot}, A = {Atot}, k = {k}, id = {id}",
                           r"$\log_{10}|\psi|^2$")
 
@@ -68,8 +77,6 @@ def plotWF(Ztot, Atot, id, narrow=False):
     Z[Z <= 0] = 10.0**bottomLimit
     
     # Построение координат
-    x = np.arange(Z.shape[1])/k
-    y = np.arange(Z.shape[0])/k
     X, Y = np.meshgrid(x, y)
 
     # Контурный график
