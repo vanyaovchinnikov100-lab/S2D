@@ -1,0 +1,42 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "cygwin-gcc-release",
+      "displayName": "Cygwin GCC Release",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/build/cygwin-gcc-release",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "C:/cygwin64/bin/g++.exe",
+        "CMAKE_MAKE_PROGRAM": "C:/Program Files/Microsoft Visual Studio/2022/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe",
+        "CMAKE_BUILD_TYPE": "Release"
+      },
+      "environment": {
+        "PATH": "C:/cygwin64/bin;$penv{PATH}"
+      },
+      "vendor": {
+        "microsoft.com/VisualStudioSettings/CMake/1.0": {
+          "intelliSenseMode": "linux-gcc-x64",
+          "intelliSenseOptions": {
+            "useCompilerDefaults": true,
+            "additionalCompilerArgs": [
+              "-IC:/cygwin64/lib/gcc/x86_64-pc-cygwin/11/include/c++",
+              "-IC:/cygwin64/lib/gcc/x86_64-pc-cygwin/11/include/c++/x86_64-pc-cygwin",
+              "-IC:/cygwin64/lib/gcc/x86_64-pc-cygwin/11/include/c++/backward",
+              "-IC:/cygwin64/lib/gcc/x86_64-pc-cygwin/11/include",
+              "-IC:/cygwin64/usr/include",
+              "-IC:/cygwin64/usr/include/w32api"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "cygwin-gcc-release",
+      "configurePreset": "cygwin-gcc-release",
+      "jobs": 1
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+Vmin = -17.2187
+Vmax = 100000
+All data read
+Initial parameters:
+Z,A = 104 254
+NZ, NA = 573 1618
+N : 927114
+Ecount : 10
+Commencing operation
+Grid arranged
+it 0: Vfit = -2.75, E0 = 0.0608822
+Grid arranged
+it 1: Vfit = -2.81089, E0 = -2.33736e-10
+Grid arranged
+it 2: Vfit = -2.81089, E0 = 3.29597e-17
+GS id: 0
+Eigenvalues:
+3.29597e-17
+    2.56912
+    7.03092
+    13.6498
+    18.9739
+    22.3638
+    26.9599
+    31.3184
+    32.9283
+      37.92
+Barrier/post-barrier region stitched from coarse indices (1,3) over 20925 nodes; relative residual = 1.56763e-21
+
+Full eigenpair residual check for (Hsp-E)q; stitch succeeded:
+  before: ||r||2 = 4.128266e-13, scaled = 4.811050e-20
+  after:  ||r||2 = 4.128061e-13, scaled = 4.810811e-20
+  ||r_after-r_before||2 = 4.121338e-15
+  Rayleigh quotient before/after = 6.450426e-17 / 6.450426e-17, shifts from E = 3.154451e-17 / 3.154451e-17
+  changed nodes = 20925, adjacent retained rows = 23
+  Tail max row-scaled residual before/after: 1.000000e+00 / 3.891037e-19
+  interface ||r||2 before/after/change = 2.720082e-16 / 2.529002e-16 / 1.173118e-16
+  interface max |r_i| before/after = 1.336820e-16 / 1.400387e-16
+  interface max row-scaled residual before/after = 3.930973e-13 / 1.164926e-13
+  worst interface row (active,fineZ,fineA; coordZ,coordA) = (1412,37,43; 6.468531e-02,3.078024e-02)
+  worst row |r| before/after = 2.452450e-17 / 1.814702e-17, row scales = 1.557783e-04 / 1.557783e-04, row-scaled = 1.574321e-13 / 1.164926e-13
+
+Vectors normalized
+PsiSq0 written
+PsiSq1 written
+PsiSq2 written
+
+Ssf = 2.12666e-185
+T1/2 SF: 4.49315e+163
+Z1,A1: 2,4
+Z2,A2: 102,250
+b1,b2: 0,0.25
+
+Pl : 1.06836e-17
+
+Sa = 9.12031e-07
+T 1 / 2 : 98.0671
+
+Elapsed Time: 8214 ms
